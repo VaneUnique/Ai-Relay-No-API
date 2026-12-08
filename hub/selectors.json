@@ -1,0 +1,91 @@
+{
+  "chatgpt": {
+    "url": "https://chatgpt.com/",
+    "retries": 1,
+    "composer": [
+      "form[data-chatgpt-composer] div[contenteditable='true']",
+      "div[contenteditable='true'][role='textbox']",
+      "#prompt-textarea",
+      "div[contenteditable='true']"
+    ],
+    "send": [
+      "[data-testid='send-button']",
+      "button[data-testid='composer-send-button']",
+      "button[aria-label='Send prompt']",
+      "button[aria-label='Send message']",
+      "button[aria-label='Send']"
+    ],
+    "answer": "[data-chatgpt-assistant-response]",
+    "answer_count": "[data-chatgpt-assistant-response]",
+    "answer_body": "[data-response-body]",
+    "stop": [
+      "[data-testid='stop-button']",
+      "button[aria-label='Stop streaming']",
+      "button[aria-label='Stop generating']",
+      "button[aria-label='Stop']"
+    ],
+    "new_chat": [
+      "button[aria-label='New chat']",
+      "[data-testid='create-new-chat-button']",
+      "a[href='/']"
+    ],
+    "logged_out": [
+      "button[data-testid='login-button']",
+      "a[href*='auth/login']",
+      "button:has-text('Log in')"
+    ],
+    "limits": [
+      "You've reached",
+      "usage limit",
+      "You're out of",
+      "Please try again later",
+      "rate limit"
+    ]
+  },
+  "gemini": {
+    "url": "https://gemini.google.com/app",
+    "retries": 1,
+    "typing": {
+      "method": "os",
+      "min_ms": 9,
+      "max_ms": 26,
+      "chunk": 32,
+      "enter_to_send": true
+    },
+    "composer": [
+      "rich-textarea .ql-editor",
+      "div.ql-editor[contenteditable='true']",
+      "rich-textarea textarea"
+    ],
+    "send": [
+      "button[aria-label='Send message']",
+      "button.send-button",
+      "button[aria-label='Send']"
+    ],
+    "answer": "model-response",
+    "answer_count": "model-response",
+    "answer_body": "model-response-content",
+    "errors": [
+      "I encountered an error",
+      "I'm having a hard time fulfilling",
+      "I seem to be encountering an error",
+      "System Error Encountered"
+    ],
+    "error_hint": "Gemini is refusing the session, usually rate limiting or a bot flag — wait a few minutes and retry, or try a fresh `python -m hub login`",
+    "stop": [
+      "button[aria-label='Stop response']",
+      "button[aria-label='Stop generating']"
+    ],
+    "new_chat": [],
+    "logged_out": [
+      "a[href*='accounts.google.com/ServiceLogin']",
+      "button:has-text('Sign in')"
+    ],
+    "limits": [
+      "You've reached your limit",
+      "limit for this chat",
+      "Try again later",
+      "quota"
+    ]
+  }
+}

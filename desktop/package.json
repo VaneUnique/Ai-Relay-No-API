@@ -1,0 +1,46 @@
+{
+  "name": "ai-relay",
+  "productName": "AI Relay",
+  "version": "1.0.0",
+  "description": "Multi-model AI relay desktop workspace",
+  "main": "electron/main.js",
+  "author": "Lionel",
+  "license": "MIT",
+  "scripts": {
+    "start": "electron .",
+    "smoke": "electron . --smoke",
+    "dist": "electron-builder --win --x64"
+  },
+  "devDependencies": {
+    "electron": "^38.0.0",
+    "electron-builder": "^26.0.0"
+  },
+  "build": {
+    "appId": "com.lionel.airelay",
+    "productName": "AI Relay",
+    "directories": {
+      "output": "../dist"
+    },
+    "files": [
+      "electron/**/*",
+      "renderer/**/*",
+      "assets/**/*",
+      "package.json"
+    ],
+    "extraResources": [
+      {
+        "from": "../dist-sidecar/relaycore",
+        "to": "sidecar"
+      }
+    ],
+    "win": {
+      "target": ["nsis"],
+      "icon": "assets/icon.ico"
+    },
+    "nsis": {
+      "oneClick": false,
+      "allowToChangeInstallationDirectory": true,
+      "createDesktopShortcut": true
+    }
+  }
+}

@@ -1,0 +1,307 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>relay hub</title>
+<style>
+  :root {
+    --bg: #0b0d10;
+    --panel: #12161b;
+    --panel-2: #171c23;
+    --line: #222a33;
+    --text: #dfe6ee;
+    --muted: #8b98a8;
+    --accent: #6ea8ff;
+    --ok: #3ecf8e;
+    --warn: #e3b341;
+    --bad: #f26d6d;
+  }
+  * { box-sizing: border-box; }
+  html, body { margin: 0; background: var(--bg); color: var(--text); }
+  body { font: 15px/1.55 "Segoe UI", system-ui, sans-serif; }
+  header {
+    display: flex; align-items: center; justify-content: space-between; gap: 16px;
+    padding: 14px 22px; border-bottom: 1px solid var(--line);
+    position: sticky; top: 0; background: rgba(11,13,16,.92); backdrop-filter: blur(6px); z-index: 5;
+  }
+  .brand { font-weight: 700; letter-spacing: .5px; }
+  .brand span { color: var(--accent); font-weight: 400; }
+  .chips { display: flex; gap: 8px; flex-wrap: wrap; }
+  .chip {
+    font-size: 12px; padding: 3px 10px; border-radius: 999px;
+    border: 1px solid var(--line); background: var(--panel); color: var(--muted);
+  }
+  .chip.ok { color: var(--ok); border-color: rgba(62,207,142,.35); }
+  .chip.warn { color: var(--warn); border-color: rgba(227,179,65,.35); }
+  .chip.bad { color: var(--bad); border-color: rgba(242,109,109,.4); }
+  main { max-width: 1040px; margin: 0 auto; padding: 22px; }
+  .composer { background: var(--panel); border: 1px solid var(--line); border-radius: 14px; padding: 14px; }
+  textarea {
+    width: 100%; min-height: 108px; resize: vertical; padding: 12px 14px;
+    background: var(--panel-2); color: var(--text); border: 1px solid var(--line);
+    border-radius: 10px; font: inherit; outline: none;
+  }
+  textarea:focus { border-color: rgba(110,168,255,.55); }
+  .row { display: flex; gap: 14px; align-items: center; flex-wrap: wrap; margin-top: 12px; }
+  label { font-size: 13px; color: var(--muted); display: flex; align-items: center; gap: 8px; }
+  select, input[type=number] {
+    background: var(--panel-2); color: var(--text); border: 1px solid var(--line);
+    border-radius: 8px; padding: 6px 8px; font: inherit; font-size: 13px;
+  }
+  input[type=number] { width: 64px; }
+  button {
+    border: 1px solid transparent; border-radius: 8px; padding: 8px 16px;
+    background: var(--accent); color: #06101f; font: inherit; font-weight: 600; cursor: pointer;
+  }
+  button:disabled { opacity: .45; cursor: default; }
+  button.ghost { background: transparent; color: var(--text); border-color: var(--line); font-weight: 500; }
+  button.danger { background: transparent; color: var(--bad); border-color: rgba(242,109,109,.4); }
+  .spacer { flex: 1; }
+  .banner {
+    margin-top: 14px; padding: 10px 14px; border-radius: 10px; font-size: 13px;
+    border: 1px solid rgba(242,109,109,.4); background: rgba(242,109,109,.08); color: #ffb3b3;
+    white-space: pre-wrap;
+  }
+  .turns { margin-top: 18px; display: flex; flex-direction: column; gap: 12px; }
+  .turn { border: 1px solid var(--line); border-radius: 12px; background: var(--panel); overflow: hidden; }
+  .turn-head {
+    display: flex; align-items: center; gap: 10px; padding: 9px 14px;
+    border-bottom: 1px solid var(--line); font-size: 12px; color: var(--muted);
+  }
+  .turn-name { color: var(--text); font-weight: 600; font-size: 13px; }
+  .tag { padding: 1px 8px; border-radius: 999px; font-size: 11px; border: 1px solid var(--line); }
+  .tag.draft { color: var(--accent); border-color: rgba(110,168,255,.35); }
+  .tag.critique { color: var(--warn); border-color: rgba(227,179,65,.35); }
+  .tag.revise { color: var(--ok); border-color: rgba(62,207,142,.35); }
+  .turn-body {
+    margin: 0; padding: 14px; white-space: pre-wrap; word-wrap: break-word;
+    font-size: 14px; max-height: 420px; overflow: auto;
+  }
+  .empty { color: var(--muted); font-size: 13px; padding: 26px 4px; text-align: center; }
+  .status { margin-top: 14px; font-size: 13px; color: var(--muted); min-height: 20px; }
+  .status .dot {
+    display: inline-block; width: 8px; height: 8px; border-radius: 50%;
+    background: var(--accent); margin-right: 8px; animation: pulse 1.2s infinite;
+  }
+  @keyframes pulse { 50% { opacity: .25; } }
+  .gate {
+    margin-top: 18px; border: 1px solid rgba(227,179,65,.4); border-radius: 12px;
+    background: rgba(227,179,65,.07); padding: 14px; display: flex; gap: 12px; align-items: center; flex-wrap: wrap;
+  }
+  .gate p { margin: 0; font-size: 14px; flex: 1; }
+  .hidden { display: none !important; }
+</style>
+</head>
+<body>
+<header>
+  <div class="brand">relay<span>hub</span></div>
+  <div id="health" class="chips"><span class="chip">checking…</span></div>
+</header>
+
+<main>
+  <section class="composer">
+    <textarea id="prompt" autocomplete="off"
+      placeholder="One prompt, two models. Ctrl+Enter to run."></textarea>
+    <div class="row">
+      <label>Author
+        <select id="first"></select>
+      </label>
+      <label>Critique cycles
+        <input id="rounds" type="number" min="0" max="5" value="1">
+      </label>
+      <label><input id="gate" type="checkbox"> pause between hops</label>
+      <label><input id="reuse" type="checkbox" checked> reuse open chat</label>
+      <div class="spacer"></div>
+      <button id="run">Run relay</button>
+      <button id="stop" class="danger" disabled>Stop</button>
+    </div>
+  </section>
+
+  <div id="banner" class="banner hidden"></div>
+
+  <section id="turns" class="turns"></section>
+  <div id="status" class="status empty">nothing running yet</div>
+
+  <section id="waiting" class="gate hidden">
+    <p>Gate is holding. The next hop has not started.</p>
+    <button id="approve">Continue</button>
+    <button id="kill" class="ghost">Force kill</button>
+  </section>
+</main>
+
+<script>
+const $ = (id) => document.getElementById(id);
+const esc = (v) => String(v ?? "").replace(/[&<>"']/g, (c) =>
+  ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
+
+const labels = {};
+let current = null;
+let timer = null;
+
+async function api(path, options = {}) {
+  const res = await fetch(path, {
+    headers: { "Content-Type": "application/json" },
+    ...options,
+  });
+  if (!res.ok) {
+    let detail = res.statusText;
+    try { detail = (await res.json()).detail || detail; } catch (e) {}
+    throw new Error(detail);
+  }
+  return res.json();
+}
+
+function banner(text) {
+  const el = $("banner");
+  el.textContent = text;
+  el.classList.toggle("hidden", !text);
+}
+
+async function boot() {
+  const state = await api("/api/state");
+  state.providers.forEach((p) => { labels[p.slug] = p.label; });
+  $("first").innerHTML = state.providers
+    .map((p) => `<option value="${esc(p.slug)}">${esc(p.label)}</option>`)
+    .join("");
+  $("first").value = state.first;
+  $("rounds").value = state.rounds;
+  $("gate").checked = state.approve_each;
+  $("reuse").checked = state.reuse_chat !== false;
+  if (state.startup_error) banner(state.startup_error);
+  refreshHealth();
+}
+
+async function refreshHealth() {
+  try {
+    const data = await api("/api/health");
+    $("health").innerHTML = data.providers.map((p) => {
+      if (p.error) return `<span class="chip bad">${esc(p.label)} · error</span>`;
+      const ready = p.signed_in && p.composer === "ok";
+      const cls = ready ? "ok" : "warn";
+      const txt = !p.signed_in ? "signed out" : p.composer === "ok" ? "ready" : "composer?";
+      return `<span class="chip ${cls}">${esc(p.label)} · ${txt}</span>`;
+    }).join("");
+  } catch (e) { /* keep old chips */ }
+}
+
+function nextActor(job) {
+  const author = job.first;
+  const reviewer = author === "chatgpt" ? "gemini" : "chatgpt";
+  const n = job.turns.length;
+  const role = n === 0 ? "draft" : n % 2 === 1 ? "critique" : "revise";
+  return { slug: role === "critique" ? reviewer : author, role };
+}
+
+function renderTurns(job) {
+  const box = $("turns");
+  if (!job.turns.length) {
+    box.innerHTML = `<div class="empty">No turns yet.</div>`;
+    return;
+  }
+  box.innerHTML = job.turns.map((t) => `
+    <article class="turn">
+      <div class="turn-head">
+        <span class="turn-name">${esc(t.label)}</span>
+        <span class="tag ${esc(t.role)}">${esc(t.role)}</span>
+        <span>round ${esc(t.round)}</span>
+        ${t.seconds != null ? `<span>· ${esc(t.seconds)}s</span>` : ""}
+      </div>
+      <pre class="turn-body">${esc(t.text)}</pre>
+    </article>`).join("");
+}
+
+function render(job) {
+  current = job;
+  renderTurns(job);
+  const done = ["done", "error", "stopped"].includes(job.status);
+  $("stop").disabled = done;
+  $("run").disabled = !done;
+  $("waiting").classList.toggle("hidden", job.status !== "waiting");
+
+  const status = $("status");
+  const elapsed = Math.max(0, Math.round(Date.now() / 1000 - job.updated));
+  if (job.status === "running") {
+    const n = nextActor(job);
+    status.innerHTML = `<span class="dot"></span>${esc(labels[n.slug] || n.slug)} · ` +
+      `${esc(n.role)} · waiting for the reply… ${elapsed}s`;
+  } else if (job.status === "waiting") {
+    status.innerHTML = `<span class="dot"></span>gate holding — press Continue`;
+  } else if (job.status === "queued") {
+    status.textContent = "queued…";
+  } else if (job.status === "done") {
+    status.textContent = `done · ${job.turns.length} messages`;
+  } else if (job.status === "stopped") {
+    status.textContent = "stopped before finishing";
+  } else if (job.status === "error") {
+    status.textContent = "failed";
+    banner(job.error || "unknown error");
+  }
+  if (job.status !== "error") banner("");
+  if (done) {
+    stopPolling();
+    refreshHealth();
+  }
+}
+
+function stopPolling() {
+  if (timer) { clearInterval(timer); timer = null; }
+}
+
+async function tick() {
+  if (!current) return;
+  try { render(await api(`/api/jobs/${current.id}`)); }
+  catch (e) { stopPolling(); banner(e.message); }
+}
+
+async function run() {
+  const prompt = $("prompt").value.trim();
+  if (!prompt) { banner("Type a prompt first."); return; }
+  banner("");
+  stopPolling();
+  $("turns").innerHTML = "";
+  $("status").textContent = "starting…";
+  try {
+    const job = await api("/api/jobs", {
+      method: "POST",
+      body: JSON.stringify({
+        prompt,
+        first: $("first").value,
+        rounds: Number($("rounds").value),
+        approve_each: $("gate").checked,
+        reuse_chat: $("reuse").checked,
+      }),
+    });
+    current = job;
+    render(job);
+    timer = setInterval(tick, 900);
+  } catch (e) {
+    banner(e.message);
+    $("status").textContent = "not started";
+    $("run").disabled = false;
+  }
+}
+
+$("run").addEventListener("click", run);
+$("stop").addEventListener("click", async () => {
+  if (!current) return;
+  await api(`/api/jobs/${current.id}/stop`, { method: "POST" });
+  $("status").textContent = "stop requested — finishing the current message…";
+});
+$("kill").addEventListener("click", async () => {
+  if (!current) return;
+  await api(`/api/jobs/${current.id}/kill`, { method: "POST" });
+});
+$("approve").addEventListener("click", async () => {
+  if (!current) return;
+  await api(`/api/jobs/${current.id}/approve`, { method: "POST" });
+  $("waiting").classList.add("hidden");
+});
+$("prompt").addEventListener("keydown", (e) => {
+  if (e.key === "Enter" && (e.ctrlKey || e.metaKey)) { e.preventDefault(); run(); }
+});
+
+boot().catch((e) => banner(e.message));
+</script>
+</body>
+</html>

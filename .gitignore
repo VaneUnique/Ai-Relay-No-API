@@ -2,4 +2,15 @@ __pycache__/
 build/
 dist/
 *.spec
+!relaycore.spec
 nyoman_api.json
+
+# portable toolchains and desktop build output
+tools/node/
+desktop/node_modules/
+dist-sidecar/
+build-sidecar/
+
+# live ChatGPT/Gemini session cookies — never commit
+hubprofile/
+transcripts/

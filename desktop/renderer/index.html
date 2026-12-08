@@ -1,0 +1,307 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta
+      http-equiv="Content-Security-Policy"
+      content="default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; font-src 'self'"
+    />
+    <title>AI Relay</title>
+    <link rel="stylesheet" href="styles.css" />
+  </head>
+  <body>
+    <div class="app">
+      <aside class="sidebar">
+        <div class="brand">
+          <div class="brand-mark" aria-hidden="true">
+            <span></span><span></span><span></span>
+          </div>
+          <div class="brand-text">
+            <strong>AI Relay</strong>
+            <small>three minds, one answer</small>
+          </div>
+        </div>
+
+        <button id="new-relay" class="new-relay">
+          <svg viewBox="0 0 16 16" aria-hidden="true">
+            <path d="M8 3v10M3 8h10" />
+          </svg>
+          New relay
+        </button>
+
+        <div class="sidebar-label">
+          <span>History</span>
+          <button id="refresh-history" class="icon-button" title="Refresh history">
+            <svg viewBox="0 0 16 16" aria-hidden="true">
+              <path d="M13 8a5 5 0 1 1-1.6-3.7M13 3v3h-3" />
+            </svg>
+          </button>
+        </div>
+        <nav id="history" class="history" aria-label="Conversation history">
+          <div class="history-empty">No relays yet.</div>
+        </nav>
+
+        <div class="sidebar-footer">
+          <button id="open-settings" class="settings-button">
+            <svg viewBox="0 0 16 16" aria-hidden="true">
+              <circle cx="8" cy="8" r="2.2" />
+              <path
+                d="M8 1.8v1.4M8 12.8v1.4M1.8 8h1.4M12.8 8h1.4M3.6 3.6l1 1M11.4 11.4l1 1M12.4 3.6l-1 1M4.6 11.4l-1 1"
+              />
+            </svg>
+            Settings
+          </button>
+          <div id="engine-badge" class="engine-badge" data-state="starting">
+            <i></i><span>Starting engine…</span>
+          </div>
+        </div>
+      </aside>
+
+      <main class="main">
+        <header class="topbar">
+          <div class="title-wrap">
+            <h1 id="conversation-title">New relay</h1>
+            <div id="conversation-meta" class="conversation-meta">
+              Pick a mode and send a prompt.
+            </div>
+          </div>
+          <div class="top-actions">
+            <button id="focus-button" class="ghost-button" hidden>
+              <svg viewBox="0 0 16 16" aria-hidden="true">
+                <rect x="2" y="3" width="12" height="10" rx="1.6" />
+                <path d="M2 6h12" />
+              </svg>
+              Show Chrome
+            </button>
+            <button id="stop-button" class="stop-button" hidden>
+              <svg viewBox="0 0 16 16" aria-hidden="true">
+                <rect x="4.5" y="4.5" width="7" height="7" rx="1" />
+              </svg>
+              <span>Stop</span>
+            </button>
+          </div>
+        </header>
+
+        <div id="focus-banner" class="focus-banner" hidden>
+          <div class="focus-icon" aria-hidden="true">
+            <svg viewBox="0 0 16 16">
+              <path d="M8 2v6M8 11.2v.6" />
+              <circle cx="8" cy="8" r="6.4" />
+            </svg>
+          </div>
+          <div>
+            <strong id="focus-title">Typing in Chrome</strong>
+            <p id="focus-text">
+              Gemini needs real keystrokes. Leave this app alone until the stage
+              finishes — switching windows can abort the turn.
+            </p>
+          </div>
+          <button id="focus-dismiss" class="icon-button" title="Dismiss">✕</button>
+        </div>
+
+        <div id="error-banner" class="error-banner" hidden>
+          <div>
+            <strong>The relay stopped.</strong>
+            <p id="error-text"></p>
+          </div>
+          <button id="error-dismiss" class="icon-button" title="Dismiss">✕</button>
+        </div>
+
+        <section id="transcript" class="transcript" aria-live="polite">
+          <div id="empty-state" class="empty-state">
+            <div class="empty-mark" aria-hidden="true">
+              <svg viewBox="0 0 64 64">
+                <path d="M10 20h20M10 32h28M10 44h16" />
+                <circle cx="46" cy="24" r="8" />
+                <circle cx="40" cy="44" r="6" />
+                <circle cx="52" cy="44" r="6" />
+                <path d="M46 32v6M46 38h-6M46 38h6" />
+              </svg>
+            </div>
+            <h2>Give one prompt. Get a defended answer.</h2>
+            <p>
+              A first model drafts, the others critique, and the last stage owns
+              the final answer. Every turn stays visible.
+            </p>
+            <div id="mode-cards" class="mode-cards"></div>
+            <div class="starter-row">
+              <span>Try:</span>
+              <button class="starter" data-prompt="Explain how a CPU cache works, as if to a sharp 12-year-old.">Explain a CPU cache</button>
+              <button class="starter" data-prompt="Write a Python function that merges overlapping intervals. Include tests and edge cases.">Merge intervals + tests</button>
+              <button class="starter" data-prompt="Argue for and against remote work for a small software team, then give a recommendation.">Remote work debate</button>
+            </div>
+          </div>
+        </section>
+
+        <footer class="composer-wrap">
+          <div id="progress" class="progress" data-active="false" aria-hidden="true">
+            <div id="progress-fill" class="progress-fill"></div>
+          </div>
+
+          <div id="attachments" class="attachments" hidden></div>
+
+          <div class="composer">
+            <textarea
+              id="prompt"
+              rows="1"
+              placeholder="Ask the relay… (Enter to send, Shift+Enter for a new line)"
+              spellcheck="true"
+            ></textarea>
+            <div class="composer-actions">
+              <button id="attach-button" class="icon-button" title="Attach a text file">
+                <svg viewBox="0 0 16 16" aria-hidden="true">
+                  <path
+                    d="M9.5 4.5 5.2 8.8a2 2 0 0 0 2.8 2.8l4.6-4.6a3.2 3.2 0 0 0-4.5-4.5L3.4 7.2a4.2 4.2 0 0 0 6 6l4.1-4.1"
+                  />
+                </svg>
+              </button>
+              <button id="send-button" class="send-button" title="Send (Enter)">
+                <svg viewBox="0 0 16 16" aria-hidden="true">
+                  <path d="M2.5 8h9M8 3.5 12.5 8 8 12.5" />
+                </svg>
+              </button>
+            </div>
+          </div>
+
+          <div class="composer-bar">
+            <div id="mode-switch" class="mode-switch" role="tablist" aria-label="Relay mode"></div>
+            <div class="composer-bar-right">
+              <label class="switch" title="Keep using the open ChatGPT and Gemini conversations">
+                <input id="reuse-chat" type="checkbox" checked />
+                <span class="switch-track"><span class="switch-thumb"></span></span>
+                Reuse site chats
+              </label>
+            </div>
+          </div>
+          <div id="pipeline-hint" class="pipeline-hint"></div>
+        </footer>
+      </main>
+
+      <div id="settings-overlay" class="drawer-overlay" hidden>
+        <aside class="drawer" role="dialog" aria-modal="true" aria-label="Settings">
+          <header class="drawer-header">
+            <h2>Settings</h2>
+            <button id="close-settings" class="icon-button" title="Close">✕</button>
+          </header>
+
+          <div class="drawer-body">
+            <section class="settings-section">
+              <h3>Gemini modes</h3>
+              <p class="settings-help">
+                Hydrogen and Neon are Gemini modes on your account. Discover
+                them once and bind each slot.
+              </p>
+              <div class="field">
+                <label for="mode-hydrogen">Gemini Hydrogen</label>
+                <select id="mode-hydrogen"></select>
+              </div>
+              <div class="field">
+                <label for="mode-neon">Gemini Neon</label>
+                <select id="mode-neon"></select>
+              </div>
+              <div class="settings-actions">
+                <button id="discover-modes" class="secondary-button">
+                  Discover modes
+                </button>
+                <button id="check-models" class="secondary-button">
+                  Check models
+                </button>
+              </div>
+              <div id="model-health" class="model-health"></div>
+            </section>
+
+            <section class="settings-section">
+              <h3>Behavior</h3>
+              <label class="row-toggle">
+                <div>
+                  <strong>Reuse site chats</strong>
+                  <small>Continue the open ChatGPT and Gemini conversations instead of starting new ones.</small>
+                </div>
+                <span class="switch">
+                  <input id="set-reuse" type="checkbox" />
+                  <span class="switch-track"><span class="switch-thumb"></span></span>
+                </span>
+              </label>
+              <label class="row-toggle">
+                <div>
+                  <strong>Desktop notifications</strong>
+                  <small>Get a notification when a relay finishes or Chrome needs focus.</small>
+                </div>
+                <span class="switch">
+                  <input id="set-notifications" type="checkbox" />
+                  <span class="switch-track"><span class="switch-thumb"></span></span>
+                </span>
+              </label>
+              <label class="row-toggle">
+                <div>
+                  <strong>Minimize to tray</strong>
+                  <small>Keep relaying in the background when the window closes.</small>
+                </div>
+                <span class="switch">
+                  <input id="set-tray" type="checkbox" />
+                  <span class="switch-track"><span class="switch-thumb"></span></span>
+                </span>
+              </label>
+              <label class="row-toggle">
+                <div>
+                  <strong>Launch at login</strong>
+                  <small>Start AI Relay when you sign in to Windows.</small>
+                </div>
+                <span class="switch">
+                  <input id="set-login" type="checkbox" />
+                  <span class="switch-track"><span class="switch-thumb"></span></span>
+                </span>
+              </label>
+              <label class="row-toggle">
+                <div>
+                  <strong>Background mode</strong>
+                  <small>Run Chrome hidden — relays never steal focus, so you can keep working or gaming while one runs.</small>
+                </div>
+                <span class="switch">
+                  <input id="set-background" type="checkbox" />
+                  <span class="switch-track"><span class="switch-thumb"></span></span>
+                </span>
+              </label>
+              <label class="row-toggle">
+                <div>
+                  <strong>Sound effects</strong>
+                  <small>Play a soft tone when a relay finishes, fails, or needs the keyboard.</small>
+                </div>
+                <span class="switch">
+                  <input id="set-sounds" type="checkbox" />
+                  <span class="switch-track"><span class="switch-thumb"></span></span>
+                </span>
+              </label>
+            </section>
+
+            <section class="settings-section">
+              <h3>Engine</h3>
+              <p class="settings-help">
+                The relay runs in a background process and keeps working while
+                this window is minimized. With Background mode on, Chrome runs
+                hidden and relays never take focus. With it off, Gemini turns
+                type with real keystrokes into a focused Chrome window.
+              </p>
+              <div class="settings-actions">
+                <button id="open-sites" class="secondary-button">Open model tabs</button>
+                <button id="restart-engine" class="secondary-button">Restart engine</button>
+                <button id="quit-app" class="danger-button">Quit</button>
+              </div>
+            </section>
+
+            <section class="settings-section about">
+              <h3>About</h3>
+              <p>
+                AI Relay 1.0 — browser sessions only, no API keys. Conversations
+                are stored locally on this PC.
+              </p>
+            </section>
+          </div>
+        </aside>
+      </div>
+
+      <div id="toasts" class="toasts" aria-live="polite"></div>
+    </div>
+    <script src="app.js"></script>
+  </body>
+</html>
