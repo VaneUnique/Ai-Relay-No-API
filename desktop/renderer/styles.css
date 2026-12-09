@@ -437,6 +437,50 @@ svg {
   flex: none;
 }
 
+.consensus-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 5px 9px;
+  border-radius: 99px;
+  border: 1px solid var(--border-strong);
+  background: var(--panel-2);
+  color: var(--muted);
+  font-family: var(--mono);
+  font-size: 10.5px;
+  white-space: nowrap;
+}
+
+.consensus-pill i {
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: currentColor;
+  flex: none;
+}
+
+.consensus-pill[data-state="agreed"] {
+  border-color: rgba(62, 207, 142, 0.4);
+  background: rgba(62, 207, 142, 0.1);
+  color: #9cebc4;
+}
+
+.consensus-pill[data-state="open"] {
+  border-color: rgba(226, 176, 74, 0.35);
+  background: rgba(226, 176, 74, 0.08);
+  color: #f0d49a;
+}
+
+.consensus-pill[data-state="working"] {
+  border-color: rgba(139, 156, 255, 0.35);
+  background: rgba(139, 156, 255, 0.08);
+  color: #b9c4ff;
+}
+
+.consensus-pill[data-state="working"] i {
+  animation: pulse 1.2s ease-in-out infinite;
+}
+
 .ghost-button,
 .secondary-button,
 .danger-button,
@@ -596,6 +640,16 @@ svg {
 .mode-card:hover {
   border-color: var(--border-strong);
   background: var(--panel-2);
+}
+
+.mode-card:disabled {
+  opacity: 1;
+  cursor: default;
+}
+
+.mode-card:disabled:hover {
+  border-color: var(--border);
+  background: var(--panel);
 }
 
 .mode-card.selected {
@@ -802,6 +856,72 @@ svg {
   color: var(--muted);
   font-family: var(--mono);
   font-size: 10px;
+}
+
+.round-divider {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  max-width: 900px;
+  margin: 22px auto 14px;
+  color: var(--muted);
+  font-family: var(--mono);
+  font-size: 10px;
+  letter-spacing: 0.9px;
+  text-transform: uppercase;
+}
+
+.round-divider::before,
+.round-divider::after {
+  content: "";
+  flex: 1;
+  height: 1px;
+  background: var(--border);
+}
+
+.round-divider span {
+  padding: 2px 8px;
+  border-radius: 99px;
+  border: 1px solid var(--border);
+  background: var(--bg-raised);
+}
+
+.round-chip,
+.chat-status {
+  padding: 1px 6px;
+  border-radius: 4px;
+  border: 1px solid var(--border);
+  font-family: var(--mono);
+  font-size: 9.5px;
+  text-transform: uppercase;
+  letter-spacing: 0.6px;
+  color: var(--muted);
+}
+
+.chat-status[data-status="agree"],
+.chat-status[data-status="complete"] {
+  border-color: rgba(62, 207, 142, 0.38);
+  background: rgba(62, 207, 142, 0.1);
+  color: #8fe9bd;
+}
+
+.chat-status[data-status="disagree"],
+.chat-status[data-status="failed"] {
+  border-color: rgba(242, 109, 109, 0.38);
+  background: rgba(242, 109, 109, 0.09);
+  color: #ffb4b4;
+}
+
+.chat-status[data-status="revise"] {
+  border-color: rgba(226, 176, 74, 0.38);
+  background: rgba(226, 176, 74, 0.09);
+  color: #f0d49a;
+}
+
+.chat-status[data-status="needs_information"] {
+  border-color: rgba(127, 179, 255, 0.38);
+  background: rgba(127, 179, 255, 0.09);
+  color: #b9d3ff;
 }
 
 .msg-body {
@@ -1111,6 +1231,42 @@ svg {
   margin-top: 9px;
 }
 
+.composer-modes {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+  flex-wrap: wrap;
+}
+
+.app-mode-switch {
+  display: inline-flex;
+  padding: 2px;
+  border-radius: 8px;
+  border: 1px solid rgba(139, 156, 255, 0.28);
+  background: linear-gradient(180deg, rgba(139, 156, 255, 0.09), rgba(139, 156, 255, 0.03));
+}
+
+.app-mode-switch button {
+  padding: 4px 12px;
+  border-radius: 6px;
+  color: var(--text-dim);
+  font-size: 11.5px;
+  font-weight: 650;
+  letter-spacing: 0.2px;
+  transition: background 0.14s, color 0.14s;
+}
+
+.app-mode-switch button:hover {
+  color: var(--text);
+}
+
+.app-mode-switch button.selected {
+  background: var(--panel-3);
+  color: #c8d1ff;
+  box-shadow: 0 1px 0 rgba(255, 255, 255, 0.05) inset;
+}
+
 .mode-switch {
   display: inline-flex;
   padding: 2px;
@@ -1204,6 +1360,115 @@ svg {
   font-family: var(--mono);
   font-size: 10.5px;
   letter-spacing: 0.1px;
+}
+
+.chat-bar {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px 10px;
+  margin-top: 8px;
+  padding: 7px 9px;
+  border-radius: 9px;
+  border: 1px solid var(--border);
+  background: rgba(139, 156, 255, 0.035);
+}
+
+.chat-bar-label {
+  color: var(--muted);
+  font-family: var(--mono);
+  font-size: 10px;
+  letter-spacing: 0.7px;
+  text-transform: uppercase;
+}
+
+.chat-participants {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 5px;
+}
+
+.participant-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 3px 9px;
+  border-radius: 99px;
+  border: 1px solid var(--border-strong);
+  background: var(--panel-2);
+  color: var(--muted);
+  font-size: 11px;
+  transition: border-color 0.14s, color 0.14s, background 0.14s;
+}
+
+.participant-chip:hover {
+  border-color: #46515c;
+  color: var(--text-dim);
+}
+
+.participant-chip.selected {
+  color: var(--text);
+  border-color: rgba(139, 156, 255, 0.45);
+  background: rgba(139, 156, 255, 0.1);
+}
+
+.participant-chip .dot {
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: currentColor;
+  flex: none;
+}
+
+.participant-chip[data-sender="gemini_hydrogen"] .dot {
+  color: var(--hydrogen);
+}
+
+.participant-chip[data-sender="gpt_free"] .dot {
+  color: var(--gpt);
+}
+
+.participant-chip[data-sender="gemini_neon"] .dot {
+  color: var(--neon);
+}
+
+.chat-rounds-label {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  color: var(--muted);
+  font-size: 11px;
+  white-space: nowrap;
+}
+
+.chat-rounds-label select {
+  padding: 2px 5px;
+  border-radius: 5px;
+  border: 1px solid var(--border-strong);
+  background: #11161a;
+  color: var(--text-dim);
+  font-size: 11px;
+  outline: none;
+}
+
+.chat-rounds-label select:focus {
+  border-color: rgba(139, 156, 255, 0.5);
+}
+
+.field input[type="number"] {
+  width: 100%;
+  padding: 7px 9px;
+  border-radius: 7px;
+  border: 1px solid var(--border-strong);
+  background: #11161a;
+  color: var(--text);
+  font-size: 12px;
+  outline: none;
+}
+
+.field input[type="number"]:focus {
+  border-color: rgba(139, 156, 255, 0.5);
 }
 
 /* ----------------------------------------------------------------- drawer */

@@ -291,7 +291,7 @@ def main() -> int:
 
         # -- history must hold exactly what the user saw --------------------
         conversation = engine.send(
-            "conversation", id=finished.get("conversation_id")
+            "conversation", conversation_id=finished.get("conversation_id")
         )
         messages = conversation.get("messages") or []
         stage_messages = [m for m in messages if m.get("stage_id")]

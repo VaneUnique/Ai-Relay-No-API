@@ -16,6 +16,7 @@ from pathlib import Path
 
 DEFAULTS = {
     "mode": "advanced",
+    "app_mode": "relay",
     "primary_source": "final_stage",
     "reuse_chat": True,
     "notifications": True,
@@ -25,6 +26,11 @@ DEFAULTS = {
     "sounds": True,
     "hydrogen_mode": None,
     "neon_mode": None,
+    # Chat mode: which models take part, and the explicit discussion limits.
+    "chat_participants": ["gemini_hydrogen", "gpt_free", "gemini_neon"],
+    "chat_max_rounds": 3,
+    "chat_max_seconds": 600,
+    "chat_stop_on_consensus": True,
 }
 
 SCHEMA = """
@@ -46,7 +52,9 @@ CREATE TABLE IF NOT EXISTS messages (
     content TEXT NOT NULL DEFAULT '',
     status TEXT NOT NULL,
     seconds REAL,
-    created REAL NOT NULL
+    created REAL NOT NULL,
+    round INTEGER,
+    chat_status TEXT
 );
 CREATE INDEX IF NOT EXISTS idx_messages_conv
     ON messages(conversation_id, id);
@@ -70,8 +78,19 @@ class Storage:
         self._db.row_factory = sqlite3.Row
         with self._lock:
             self._db.executescript(SCHEMA)
+            self._migrate()
             self._db.commit()
         self.reconcile()
+
+    def _migrate(self) -> None:
+        """Add columns that older relay-only databases do not have."""
+        columns = {
+            row["name"] for row in self._db.execute("PRAGMA table_info(messages)")
+        }
+        if "round" not in columns:
+            self._db.execute("ALTER TABLE messages ADD COLUMN round INTEGER")
+        if "chat_status" not in columns:
+            self._db.execute("ALTER TABLE messages ADD COLUMN chat_status TEXT")
 
     # -- conversations ----------------------------------------------------
     def create_conversation(self, title: str, mode: str) -> str:
@@ -166,14 +185,27 @@ class Storage:
         role: str,
         content: str,
         status: str,
+        round_no: int | None = None,
+        chat_status: str | None = None,
     ) -> int:
         now = time.time()
         with self._lock:
             cur = self._db.execute(
                 "INSERT INTO messages"
-                " (conversation_id, sender, stage_id, role, content, status, created)"
-                " VALUES (?, ?, ?, ?, ?, ?, ?)",
-                (conversation_id, sender, stage_id, role, content, status, now),
+                " (conversation_id, sender, stage_id, role, content, status,"
+                " created, round, chat_status)"
+                " VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)",
+                (
+                    conversation_id,
+                    sender,
+                    stage_id,
+                    role,
+                    content,
+                    status,
+                    now,
+                    round_no,
+                    chat_status,
+                ),
             )
             self._db.execute(
                 "UPDATE conversations SET updated = ? WHERE id = ?",
@@ -188,6 +220,7 @@ class Storage:
         content: str | None = None,
         status: str | None = None,
         seconds: float | None = None,
+        chat_status: str | None = None,
     ) -> None:
         sets: list[str] = []
         values: list[object] = []
@@ -200,6 +233,9 @@ class Storage:
         if seconds is not None:
             sets.append("seconds = ?")
             values.append(round(seconds, 1))
+        if chat_status is not None:
+            sets.append("chat_status = ?")
+            values.append(chat_status)
         if not sets:
             return
         values.append(message_id)
@@ -264,6 +300,12 @@ class Storage:
                 self._db.execute(
                     "UPDATE messages SET status = 'error'"
                     " WHERE conversation_id = ? AND status = 'running'",
+                    (row["conversation_id"],),
+                )
+                self._db.execute(
+                    "UPDATE messages SET chat_status = 'failed'"
+                    " WHERE conversation_id = ? AND role = 'chat'"
+                    " AND status = 'error' AND chat_status IS NULL",
                     (row["conversation_id"],),
                 )
                 self._db.execute(

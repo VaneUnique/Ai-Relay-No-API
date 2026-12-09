@@ -19,9 +19,12 @@ Build: `pyinstaller --noconsole --onefile --name NyomanOS nyoman_gui.py`
 primary-source final answer, live stage cards, persisted history, tray
 operation, an optional fully-background mode (minimized background Chrome —
 relays never steal focus, so you can game or work through them), soft completion
-sounds, and Gemini mode mapping discovered from the real picker. It is a
-desktop `.exe` with no localhost server — Electron talks to a Python sidecar
-over pipes.
+sounds, and Gemini mode mapping discovered from the real picker. It also has a
+**Chat** mode: pick any models, give them the same prompt independently, then let
+them review each other across rounds with explicit AGREE / DISAGREE / REVISE /
+NEEDS_INFORMATION / COMPLETE statuses, agreement-only-when-stated consensus, and
+a deterministic summary. It is a desktop `.exe` with no localhost server —
+Electron talks to a Python sidecar over pipes.
 
 See `desktop/README.md` for first-run sign-in, mode mapping, focus rules and the
 build steps (`tools/build_sidecar.ps1`, then `npm run dist`).

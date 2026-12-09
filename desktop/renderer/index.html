@@ -66,6 +66,9 @@
             </div>
           </div>
           <div class="top-actions">
+            <div id="consensus-pill" class="consensus-pill" hidden>
+              <i></i><span>Open</span>
+            </div>
             <button id="focus-button" class="ghost-button" hidden>
               <svg viewBox="0 0 16 16" aria-hidden="true">
                 <rect x="2" y="3" width="12" height="10" rx="1.6" />
@@ -118,8 +121,8 @@
                 <path d="M46 32v6M46 38h-6M46 38h6" />
               </svg>
             </div>
-            <h2>Give one prompt. Get a defended answer.</h2>
-            <p>
+            <h2 id="empty-title">Give one prompt. Get a defended answer.</h2>
+            <p id="empty-copy">
               A first model drafts, the others critique, and the last stage owns
               the final answer. Every turn stays visible.
             </p>
@@ -164,7 +167,18 @@
           </div>
 
           <div class="composer-bar">
-            <div id="mode-switch" class="mode-switch" role="tablist" aria-label="Relay mode"></div>
+            <div class="composer-modes">
+              <div
+                id="app-mode-switch"
+                class="app-mode-switch"
+                role="tablist"
+                aria-label="Interaction mode"
+              >
+                <button type="button" data-app="relay">Relay</button>
+                <button type="button" data-app="chat">Chat</button>
+              </div>
+              <div id="mode-switch" class="mode-switch" role="tablist" aria-label="Relay mode"></div>
+            </div>
             <div class="composer-bar-right">
               <label class="switch" title="Keep using the open ChatGPT and Gemini conversations">
                 <input id="reuse-chat" type="checkbox" checked />
@@ -173,6 +187,28 @@
               </label>
             </div>
           </div>
+
+          <div id="chat-bar" class="chat-bar" hidden>
+            <span class="chat-bar-label">Participants</span>
+            <div id="chat-participants" class="chat-participants"></div>
+            <label class="chat-rounds-label">
+              Rounds
+              <select id="chat-rounds">
+                <option value="1">1</option>
+                <option value="2">2</option>
+                <option value="3" selected>3</option>
+                <option value="4">4</option>
+                <option value="5">5</option>
+                <option value="6">6</option>
+              </select>
+            </label>
+            <label class="switch" title="Stop as soon as every active model reports AGREE or COMPLETE">
+              <input id="chat-consensus-toggle" type="checkbox" checked />
+              <span class="switch-track"><span class="switch-thumb"></span></span>
+              Stop on agreement
+            </label>
+          </div>
+
           <div id="pipeline-hint" class="pipeline-hint"></div>
         </footer>
       </main>
@@ -269,6 +305,40 @@
                 </div>
                 <span class="switch">
                   <input id="set-sounds" type="checkbox" />
+                  <span class="switch-track"><span class="switch-thumb"></span></span>
+                </span>
+              </label>
+            </section>
+
+            <section class="settings-section">
+              <h3>Chat mode</h3>
+              <p class="settings-help">
+                Chat sends one prompt to every selected model, keeps round 1
+                independent, then lets them review each other. Agreement is read
+                from each model's structured status line — never guessed.
+              </p>
+              <div class="field">
+                <label for="set-chat-rounds">Maximum rounds</label>
+                <select id="set-chat-rounds">
+                  <option value="1">1</option>
+                  <option value="2">2</option>
+                  <option value="3">3</option>
+                  <option value="4">4</option>
+                  <option value="5">5</option>
+                  <option value="6">6</option>
+                </select>
+              </div>
+              <div class="field">
+                <label for="set-chat-seconds">Time limit (seconds)</label>
+                <input id="set-chat-seconds" type="number" min="30" max="7200" step="30" />
+              </div>
+              <label class="row-toggle">
+                <div>
+                  <strong>Stop on agreement</strong>
+                  <small>End the discussion when every active model reports AGREE or COMPLETE. Turn off for open-ended conversation.</small>
+                </div>
+                <span class="switch">
+                  <input id="set-chat-consensus" type="checkbox" />
                   <span class="switch-track"><span class="switch-thumb"></span></span>
                 </span>
               </label>

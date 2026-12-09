@@ -184,6 +184,14 @@ function onSidecarLine(line) {
         if (win && !win.isDestroyed()) win.flashFrame(true);
       }
     }
+    if (message.event === "chat_finished" && message.data.status === "done") {
+      const away =
+        !win || win.isDestroyed() || !win.isVisible() || !win.isFocused();
+      if (away) {
+        notify("Discussion ready", "The chat finished. Open AI Relay to read it.");
+        if (win && !win.isDestroyed()) win.flashFrame(true);
+      }
+    }
     return;
   }
   const entry = pending.get(message.id);
@@ -204,7 +212,9 @@ function request(cmd, payload = {}, timeout = 120000) {
     throw new Error("the relay engine is not running");
   }
   const id = ++seq;
-  const line = JSON.stringify({ id, cmd, ...payload });
+  // The protocol id and command must win: some payloads (conversation/delete)
+  // legitimately carry their own "id" field.
+  const line = JSON.stringify({ ...payload, id, cmd });
   return new Promise((resolve, reject) => {
     const timer = setTimeout(() => {
       pending.delete(id);

@@ -19,7 +19,14 @@ import sys
 import threading
 from pathlib import Path
 
-from .models import LABELS, MODE_LABELS, RelayMode, sequence
+from .models import LABELS, MODE_LABELS, RelayMode, Sender, sequence
+from .chat import (
+    DEFAULT_MAX_ROUNDS,
+    DEFAULT_MAX_SECONDS,
+    PARTICIPANTS,
+    ChatError,
+    ChatOrchestrator,
+)
 from .orchestrator import Orchestrator, RelayError
 from .providers import BrowserProviders
 from .storage import Storage
@@ -53,13 +60,20 @@ class Backend:
         self.store = store
         self.provider = provider
         self.orchestrator = Orchestrator(provider, store, emit)
+        self.chat = ChatOrchestrator(provider, store, emit)
         self.task: asyncio.Task | None = None
 
     def state(self) -> dict:
+        settings = self.store.settings()
         return {
             "busy": self.task is not None and not self.task.done(),
-            "settings": self.store.settings(),
+            "settings": settings,
             "mode_mapping": self.store.mode_mapping(),
+            "app_mode": settings.get("app_mode", "relay"),
+            "chat_participants": [
+                {"id": sender.value, "label": LABELS[sender]}
+                for sender in PARTICIPANTS
+            ],
             "modes": [
                 {
                     "id": mode.value,
@@ -78,9 +92,12 @@ class Backend:
             ],
         }
 
+    def _busy(self) -> bool:
+        return self.task is not None and not self.task.done()
+
     async def run(self, payload: dict) -> dict:
-        if self.task is not None and not self.task.done():
-            raise RelayError("a relay is already running")
+        if self._busy():
+            raise RelayError("a run is already in progress")
         prompt = (payload.get("prompt") or "").strip()
         if not prompt:
             raise RelayError("the prompt is empty")
@@ -117,9 +134,89 @@ class Backend:
         self.task = asyncio.create_task(runner())
         return {"accepted": True}
 
+    async def chat_run(self, payload: dict) -> dict:
+        if self._busy():
+            raise ChatError("a run is already in progress")
+        prompt = (payload.get("prompt") or "").strip()
+        if not prompt:
+            raise ChatError("the prompt is empty")
+
+        settings = self.store.settings()
+        raw = payload.get("participants")
+        if raw is None:
+            raw = settings.get("chat_participants") or []
+        if not isinstance(raw, list):
+            raise ChatError("participants must be a list of model ids")
+        try:
+            participants = [Sender(value) for value in raw]
+        except (ValueError, TypeError):
+            raise ChatError(
+                f"unknown chat participant: {raw!r}; expected model ids"
+            ) from None
+
+        def _number(value, fallback):
+            try:
+                return float(value)
+            except (TypeError, ValueError):
+                return fallback
+
+        max_rounds = int(
+            _number(
+                payload.get("max_rounds", settings.get("chat_max_rounds")),
+                DEFAULT_MAX_ROUNDS,
+            )
+        )
+        max_seconds = _number(
+            payload.get("max_seconds", settings.get("chat_max_seconds")),
+            DEFAULT_MAX_SECONDS,
+        )
+        stop_on_consensus = bool(
+            payload.get(
+                "stop_on_consensus",
+                settings.get("chat_stop_on_consensus", True),
+            )
+        )
+        conversation_id = payload.get("conversation_id")
+        new_chat = bool(payload.get("new_chat"))
+
+        async def runner() -> None:
+            try:
+                await self.chat.run(
+                    prompt,
+                    participants,
+                    conversation_id,
+                    new_chat=new_chat,
+                    max_rounds=max_rounds,
+                    max_seconds=max_seconds,
+                    stop_on_consensus=stop_on_consensus,
+                )
+            except asyncio.CancelledError:
+                emit(
+                    "chat_finished",
+                    {
+                        "status": "stopped",
+                        "stop_reason": "manual",
+                        "error": "stopped",
+                    },
+                )
+                raise
+            except Exception as exc:  # noqa: BLE001 - reported, never fatal
+                log.exception("chat crashed")
+                emit(
+                    "chat_finished",
+                    {
+                        "status": "error",
+                        "stop_reason": "error",
+                        "error": str(exc) or type(exc).__name__,
+                    },
+                )
+
+        self.task = asyncio.create_task(runner())
+        return {"accepted": True}
+
     async def handle(self, request: dict) -> dict:
         cmd = request.get("cmd")
-        if cmd in ("discover_modes", "open_sites", "set_mode") and self.task is not None and not self.task.done():
+        if cmd in ("discover_modes", "open_sites", "set_mode") and self._busy():
             raise RelayError("stop the relay before changing tabs or Gemini modes")
         if cmd == "ping":
             return {"pong": True}
@@ -127,18 +224,30 @@ class Backend:
             return self.state()
         if cmd == "run":
             return await self.run(request)
+        if cmd == "chat_run":
+            return await self.chat_run(request)
         if cmd == "stop":
             self.orchestrator.request_stop()
+            self.chat.request_stop()
+            return {"stopping": True}
+        if cmd == "chat_stop":
+            self.chat.request_stop()
             return {"stopping": True}
         if cmd == "history":
             return {"conversations": self.store.list_conversations()}
         if cmd == "conversation":
-            data = self.store.get_conversation(request.get("id") or "")
+            # "id" is the protocol correlation id; the conversation travels in
+            # its own field so a request can never be misrouted.
+            data = self.store.get_conversation(
+                request.get("conversation_id") or ""
+            )
             if data is None:
                 raise RelayError("unknown conversation")
             return data
         if cmd == "delete":
-            removed = self.store.delete_conversation(request.get("id") or "")
+            removed = self.store.delete_conversation(
+                request.get("conversation_id") or ""
+            )
             return {"removed": removed}
         if cmd == "settings":
             if "patch" in request:
@@ -171,6 +280,8 @@ class Backend:
         # The orchestrator marks the message stopped; Chrome must be closed so
         # the profile is not left locked for the next launch.
         self.provider.cancel_typing()  # stop real keystrokes immediately
+        self.orchestrator.request_stop()
+        self.chat.request_stop()
         if self.task is not None and not self.task.done():
             self.task.cancel()
             try:

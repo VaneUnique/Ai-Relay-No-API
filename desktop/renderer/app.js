@@ -40,13 +40,34 @@ const FALLBACK_MODES = [
   },
 ];
 
+const CHAT_MODE = { id: "chat", label: "Chat", stages: [] };
+
+const CHAT_STATUS_LABELS = {
+  agree: "Agree",
+  disagree: "Disagree",
+  revise: "Revise",
+  needs_information: "Needs info",
+  complete: "Complete",
+  failed: "Failed",
+};
+
+const DEFAULT_CHAT_PARTICIPANTS = ["gemini_hydrogen", "gpt_free", "gemini_neon"];
+
 const $ = (id) => document.getElementById(id);
 const ui = {
   history: $("history"),
   transcript: $("transcript"),
   empty: $("empty-state"),
+  emptyTitle: $("empty-title"),
+  emptyCopy: $("empty-copy"),
   modeCards: $("mode-cards"),
   modeSwitch: $("mode-switch"),
+  appModeSwitch: $("app-mode-switch"),
+  chatBar: $("chat-bar"),
+  chatParticipants: $("chat-participants"),
+  chatRounds: $("chat-rounds"),
+  chatConsensus: $("chat-consensus-toggle"),
+  consensusPill: $("consensus-pill"),
   prompt: $("prompt"),
   send: $("send-button"),
   stop: $("stop-button"),
@@ -77,6 +98,17 @@ const S = {
   modes: FALLBACK_MODES,
   mapping: {},
   discovered: [],
+  appMode: "relay",
+  chatParticipants: [...DEFAULT_CHAT_PARTICIPANTS],
+  chatOptions: [],
+  chatMaxRounds: 3,
+  chatMaxSeconds: 600,
+  chatStopOnConsensus: true,
+  chatRounds: 0,
+  chatRoundsLimit: 3,
+  chatStatuses: {},
+  chatConsensus: false,
+  chatSummary: "",
   conversationId: null,
   renderedConversationId: null,
   conversationTitle: null,
@@ -276,7 +308,21 @@ function playSound(kind) {
 }
 
 function modeInfo(id) {
+  if (id === "chat") return CHAT_MODE;
   return S.modes.find((m) => m.id === id) || S.modes[1] || S.modes[0];
+}
+
+function isChat() {
+  return S.appMode === "chat";
+}
+
+function chatStatusLabel(status) {
+  return CHAT_STATUS_LABELS[status] || status || "Unknown";
+}
+
+function participantLabel(id) {
+  const meta = SENDERS[id];
+  return meta ? meta.label : id;
 }
 
 function setEngine(state, text) {
@@ -326,7 +372,10 @@ function renderModeControls() {
     button.addEventListener("click", () => selectMode(mode.id));
     ui.modeSwitch.appendChild(button);
   }
+  renderAppMode();
+}
 
+function renderRelayCards() {
   ui.modeCards.innerHTML = "";
   for (const mode of S.modes) {
     const card = document.createElement("button");
@@ -343,7 +392,163 @@ function renderModeControls() {
     });
     ui.modeCards.appendChild(card);
   }
-  refreshModeSelection();
+}
+
+function renderAppMode() {
+  const chat = isChat();
+  for (const button of ui.appModeSwitch.children) {
+    button.classList.toggle("selected", button.dataset.app === S.appMode);
+  }
+  ui.modeSwitch.hidden = chat;
+  ui.chatBar.hidden = !chat;
+  renderChatOptions();
+  if (ui.emptyTitle) {
+    ui.emptyTitle.textContent = chat
+      ? "One prompt. A real discussion."
+      : "Give one prompt. Get a defended answer.";
+  }
+  if (!S.conversationId) {
+    ui.title.textContent = chat ? "New discussion" : "New relay";
+  }
+  if (ui.emptyCopy) {
+    ui.emptyCopy.textContent = chat
+      ? "Every selected model answers independently first, then reviews the others. Disagreement is allowed; agreement is reported only when the models say so."
+      : "A first model drafts, the others critique, and the last stage owns the final answer. Every turn stays visible.";
+  }
+  if (chat) renderChatCards();
+  else {
+    renderRelayCards();
+    refreshModeSelection();
+  }
+  renderChatConsensus();
+  updateMeta();
+}
+
+function renderChatCards() {
+  ui.modeCards.innerHTML = "";
+  const selected = S.chatParticipants.map(participantLabel);
+  const cards = [
+    {
+      title: "Independent round 1",
+      flow: selected.length
+        ? selected.join(" · ")
+        : "Pick at least one model",
+    },
+    {
+      title: "Cross-review",
+      flow: "Rounds 2+ read every earlier turn",
+    },
+    {
+      title: "Honest status",
+      flow: "AGREE · DISAGREE · REVISE · NEEDS_INFO · COMPLETE",
+    },
+  ];
+  for (const info of cards) {
+    const card = document.createElement("button");
+    card.type = "button";
+    card.className = "mode-card";
+    card.disabled = true;
+    card.innerHTML =
+      `<strong>${escapeHtml(info.title)}</strong>` +
+      `<div class="flow">${escapeHtml(info.flow)}</div>`;
+    ui.modeCards.appendChild(card);
+  }
+}
+
+function renderChatOptions() {
+  const options = S.chatOptions.length
+    ? S.chatOptions
+    : DEFAULT_CHAT_PARTICIPANTS.map((id) => ({ id, label: participantLabel(id) }));
+  ui.chatParticipants.innerHTML = "";
+  for (const option of options) {
+    const chip = document.createElement("button");
+    chip.type = "button";
+    chip.className =
+      "participant-chip" + (S.chatParticipants.includes(option.id) ? " selected" : "");
+    chip.dataset.sender = option.id;
+    chip.innerHTML = `<span class="dot"></span>${escapeHtml(option.label)}`;
+    chip.title = S.chatParticipants.includes(option.id)
+      ? "Participating — click to remove"
+      : "Not participating — click to add";
+    chip.addEventListener("click", () => toggleChatParticipant(option.id));
+    ui.chatParticipants.appendChild(chip);
+  }
+  ui.chatRounds.value = String(S.chatMaxRounds);
+  ui.chatConsensus.checked = S.chatStopOnConsensus;
+}
+
+function toggleChatParticipant(id) {
+  if (S.busy) {
+    toast("A discussion is running. Stop it before changing participants.", "error");
+    return;
+  }
+  const selected = new Set(S.chatParticipants);
+  if (selected.has(id)) {
+    if (selected.size <= 1) {
+      toast("Keep at least one participant.", "error");
+      return;
+    }
+    selected.delete(id);
+  } else {
+    selected.add(id);
+  }
+  S.chatParticipants = [...selected];
+  S.settings.chat_participants = [...selected];
+  renderChatOptions();
+  renderAppMode();
+  updateSetting("chat_participants", [...selected]);
+}
+
+async function selectAppMode(mode) {
+  if (S.appMode === mode) return;
+  if (S.busy) {
+    toast("A run is in progress. Stop it before switching modes.", "error");
+    return;
+  }
+  S.appMode = mode;
+  S.settings.app_mode = mode;
+  if (S.conversationId) resetView();
+  renderAppMode();
+  updateComposer();
+  updateMeta();
+  try {
+    await call("settings", { patch: { app_mode: mode } });
+  } catch (error) {
+    toast(error.message, "error");
+  }
+}
+
+function renderChatConsensus() {
+  const pill = ui.consensusPill;
+  if (!pill) return;
+  if (!isChat()) {
+    pill.hidden = true;
+    return;
+  }
+  const statuses = Object.values(S.chatStatuses);
+  if (!statuses.length && !S.busy && !S.conversationId) {
+    pill.hidden = true;
+    return;
+  }
+  const unresolved = statuses.filter((status) =>
+    ["disagree", "revise", "needs_information"].includes(status)
+  ).length;
+  const failed = statuses.filter((status) => status === "failed").length;
+  pill.hidden = false;
+  pill.querySelector("span").textContent = S.chatConsensus
+    ? "Consensus"
+    : unresolved
+      ? `${unresolved} open`
+      : failed
+        ? `${failed} failed`
+        : S.busy
+          ? "Discussing"
+          : "No objections";
+  pill.dataset.state = S.chatConsensus
+    ? "agreed"
+    : unresolved || failed
+      ? "open"
+      : "working";
 }
 
 function refreshModeSelection() {
@@ -385,6 +590,11 @@ function clearTranscript() {
   S.renderedConversationId = null;
   S.stages = [];
   S.activeStage = null;
+  S.chatRounds = 0;
+  S.chatStatuses = {};
+  S.chatConsensus = false;
+  S.chatSummary = "";
+  if (ui.consensusPill) ui.consensusPill.hidden = true;
   setProgress(0, false);
 }
 
@@ -393,6 +603,20 @@ function showTranscript() {
 }
 
 function updateMeta() {
+  if (isChat()) {
+    const limit = S.chatRoundsLimit || S.chatMaxRounds || 3;
+    if (S.busy) {
+      ui.meta.textContent = `Chat · round ${Math.max(1, S.chatRounds)} of ${limit} · ${S.chatParticipants.length} model(s)`;
+    } else if (S.conversationId) {
+      ui.meta.textContent = `Chat · ${S.chatRounds || "?"} round(s) · ${S.chatParticipants.length} model(s) · status comes from each model`;
+    } else {
+      ui.meta.textContent = `Chat · ${S.chatParticipants.length} model(s) · independent round 1, cross-review after`;
+    }
+    ui.pipeline.textContent = `Participants: ${S.chatParticipants
+      .map(participantLabel)
+      .join(" · ")} — agreement only from STATUS lines`;
+    return;
+  }
   const mode = modeInfo(S.settings.mode || "advanced");
   if (S.busy && S.activeStage) {
     const index = S.stages.findIndex((s) => s.id === S.activeStage);
@@ -429,11 +653,12 @@ function setProgress(fraction, active) {
   ui.progressFill.style.width = `${Math.max(0, Math.min(1, fraction)) * 100}%`;
 }
 
-function makeCard({ messageId, sender, role, title, content, status, seconds, createdAt, primary, error }) {
+function makeCard({ messageId, sender, role, title, content, status, seconds, createdAt, primary, error, chatStatus, roundNo }) {
   const meta = SENDERS[sender] || { label: sender, short: "?" };
   const el = document.createElement("article");
   el.className = "msg" + (primary ? " primary" : "");
   el.dataset.sender = sender;
+  el.dataset.role = role || "";
   el.dataset.status = status || "running";
   if (messageId != null) el.dataset.messageId = String(messageId);
 
@@ -458,6 +683,19 @@ function makeCard({ messageId, sender, role, title, content, status, seconds, cr
     chip.className = "role-chip";
     chip.textContent = role;
     head.appendChild(chip);
+  }
+  if (roundNo) {
+    const round = document.createElement("span");
+    round.className = "round-chip";
+    round.textContent = `round ${roundNo}`;
+    head.appendChild(round);
+  }
+  if (chatStatus) {
+    const statusChip = document.createElement("span");
+    statusChip.className = "chat-status";
+    statusChip.dataset.status = chatStatus;
+    statusChip.textContent = chatStatusLabel(chatStatus);
+    head.appendChild(statusChip);
   }
   if (primary) {
     const chip = document.createElement("span");
@@ -564,6 +802,31 @@ function appendMessage(el) {
   ui.transcript.appendChild(el);
 }
 
+function setCardChatStatus(el, status) {
+  if (!el || !status) return;
+  const head = el.querySelector(".msg-head");
+  if (!head) return;
+  let chip = head.querySelector(".chat-status");
+  if (!chip) {
+    chip = document.createElement("span");
+    chip.className = "chat-status";
+    const time = head.querySelector(".msg-time");
+    if (time) head.insertBefore(chip, time);
+    else head.appendChild(chip);
+  }
+  chip.dataset.status = status;
+  chip.textContent = chatStatusLabel(status);
+}
+
+function addRoundDivider(roundNo, label) {
+  const el = document.createElement("div");
+  el.className = "round-divider";
+  if (roundNo) el.dataset.round = String(roundNo);
+  el.innerHTML = `<span>${escapeHtml(label || `Round ${roundNo}`)}</span>`;
+  appendMessage(el);
+  return el;
+}
+
 /* ---------------------------------------------------------------- history */
 
 async function loadHistory() {
@@ -622,7 +885,7 @@ function renderHistory() {
       }
       if (!confirm(`Delete “${conversation.title}”? This cannot be undone.`)) return;
       try {
-        await call("delete", { id: conversation.id });
+        await call("delete", { conversation_id: conversation.id });
         if (S.conversationId === conversation.id && !S.busy) resetView();
         await loadHistory();
       } catch (error) {
@@ -641,9 +904,11 @@ async function openConversation(id) {
     return;
   }
   try {
-    const data = await call("conversation", { id });
-    S.settings.mode = data.mode || S.settings.mode;
-    refreshModeSelection();
+    const data = await call("conversation", { conversation_id: id });
+    const chatConversation = data.mode === "chat";
+    S.appMode = chatConversation ? "chat" : "relay";
+    S.settings.app_mode = S.appMode;
+    if (!chatConversation) S.settings.mode = data.mode || S.settings.mode;
     S.conversationId = data.id;
     S.conversationTitle = data.title;
     S.attachedConversation = id;
@@ -653,31 +918,68 @@ async function openConversation(id) {
       .map((m) => ({ id: m.stage_id, sender: m.sender }));
     S.activeStage = null;
     S.cards.clear();
+    S.chatRounds = 0;
+    S.chatStatuses = {};
+    S.chatConsensus = false;
+    S.chatSummary = "";
+    S.chatRoundsLimit = S.chatMaxRounds;
     ui.transcript.innerHTML = "";
     showTranscript();
-    ui.title.textContent = data.title || "Relay";
+    ui.title.textContent = data.title || (chatConversation ? "Discussion" : "Relay");
     if (data.error) showError(data.error);
     else hideError();
-    updateMeta();
+    if (!chatConversation) refreshModeSelection();
     setProgress(0, false);
 
-    // The badge belongs to the message that actually holds the conversation's
-    // stored final answer — even if a later follow-up run failed.
-    const finalText = (data.final_text || "").trim();
-    const primaryId = finalText
-      ? (
-          [...(data.messages || [])]
-            .reverse()
-            .find(
-              (m) =>
-                m.stage_id &&
-                m.status === "done" &&
-                (m.content || "").trim() === finalText
-            ) || {}
-        ).id
-      : null;
+    if (chatConversation) {
+      const senders = [];
+      const latest = {};
+      let maxRound = 0;
+      for (const message of data.messages || []) {
+        if (message.sender !== "user" && message.sender !== "orchestrator") {
+          if (!senders.includes(message.sender)) senders.push(message.sender);
+        }
+        if (message.round) maxRound = Math.max(maxRound, message.round);
+        if (message.role === "chat" && message.chat_status) {
+          latest[message.sender] = message.chat_status;
+        }
+      }
+      if (senders.length) {
+        S.chatParticipants = senders.filter((sender) => SENDERS[sender]);
+      }
+      S.chatRounds = maxRound;
+      S.chatStatuses = latest;
+      const statuses = Object.values(latest);
+      S.chatConsensus =
+        maxRound >= 2 &&
+        statuses.length >= 2 &&
+        statuses.every((status) => status === "agree" || status === "complete");
+    }
 
+    // The badge belongs to the message that actually holds the conversation's
+    // stored final answer — even if a later follow-up run failed. Chat
+    // conversations have a summary instead of a single authority.
+    const finalText = (data.final_text || "").trim();
+    const primaryId =
+      !chatConversation && finalText
+        ? (
+            [...(data.messages || [])]
+              .reverse()
+              .find(
+                (m) =>
+                  m.stage_id &&
+                  m.status === "done" &&
+                  (m.content || "").trim() === finalText
+              ) || {}
+          ).id
+        : null;
+
+    let lastRound = 0;
     for (const message of data.messages || []) {
+      if (chatConversation && message.round && message.round !== lastRound) {
+        addRoundDivider(message.round);
+        lastRound = message.round;
+      }
       const primary = primaryId != null && message.id === primaryId;
       const el = makeCard({
         messageId: message.stage_id ? null : message.id,
@@ -689,9 +991,14 @@ async function openConversation(id) {
         seconds: message.seconds,
         createdAt: message.created,
         primary: Boolean(primary),
+        chatStatus: message.chat_status,
+        roundNo: chatConversation ? message.round : null,
       });
       ui.transcript.appendChild(el);
     }
+    renderAppMode();
+    renderChatConsensus();
+    updateMeta();
     scrollToBottom(true);
     renderHistory();
     if (data.error) showError(data.error);
@@ -708,9 +1015,9 @@ function resetView() {
   S.stages = [];
   clearTranscript();
   hideError();
-  ui.title.textContent = "New relay";
+  ui.title.textContent = isChat() ? "New discussion" : "New relay";
   updateMeta();
-  refreshModeSelection();
+  renderAppMode();
   renderHistory();
   ui.prompt.focus();
 }
@@ -727,6 +1034,24 @@ function applyState(state) {
   S.minimizeToTray = S.settings.minimize_to_tray !== false;
   S.sounds = S.settings.sounds !== false;
   S.backgroundMode = Boolean(S.settings.background_mode);
+  S.appMode = state.app_mode || S.settings.app_mode || S.appMode || "relay";
+  if (Array.isArray(state.chat_participants) && state.chat_participants.length) {
+    S.chatOptions = state.chat_participants;
+  }
+  const selected = Array.isArray(S.settings.chat_participants)
+    ? S.settings.chat_participants.filter((id) => SENDERS[id])
+    : [];
+  if (selected.length) S.chatParticipants = [...new Set(selected)];
+  S.chatMaxRounds = Math.max(
+    1,
+    Math.min(6, Number(S.settings.chat_max_rounds) || 3)
+  );
+  S.chatMaxSeconds = Math.max(
+    30,
+    Math.min(7200, Number(S.settings.chat_max_seconds) || 600)
+  );
+  S.chatStopOnConsensus = S.settings.chat_stop_on_consensus !== false;
+  S.chatRoundsLimit = S.chatMaxRounds;
   renderModeControls();
   applySettingsToInputs();
   renderMapping();
@@ -745,6 +1070,9 @@ function applySettingsToInputs() {
   $("set-login").checked = Boolean(S.settings.launch_at_login);
   $("set-background").checked = Boolean(S.settings.background_mode);
   $("set-sounds").checked = S.settings.sounds !== false;
+  $("set-chat-rounds").value = String(S.chatMaxRounds);
+  $("set-chat-seconds").value = String(S.chatMaxSeconds);
+  $("set-chat-consensus").checked = S.chatStopOnConsensus;
 }
 
 function renderMapping() {
@@ -868,6 +1196,10 @@ function composePrompt(text, files) {
 }
 
 async function sendPrompt() {
+  if (isChat()) {
+    await sendChat();
+    return;
+  }
   if (S.busy) {
     toast("A relay is already running. Stop it first.", "error");
     return;
@@ -905,11 +1237,64 @@ async function sendPrompt() {
 
 async function stopRelay() {
   try {
-    await call("stop");
+    await call(isChat() ? "chat_stop" : "stop");
     ui.stop.disabled = true;
     ui.stop.querySelector("span").textContent = "Stopping…";
-    toast("Stopping after the current stage. Gemini turns finish their reply first.");
+    toast(
+      isChat()
+        ? "Stopping after the current model finishes its turn."
+        : "Stopping after the current stage. Gemini turns finish their reply first."
+    );
   } catch (error) {
+    toast(error.message, "error");
+  }
+}
+
+async function sendChat() {
+  if (S.busy) {
+    toast("A discussion is already running. Stop it first.", "error");
+    return;
+  }
+  const text = ui.prompt.value.trim();
+  if (!text && !S.attachments.length) {
+    ui.prompt.focus();
+    return;
+  }
+  if (S.chatParticipants.length < 2) {
+    toast("Choose at least two models for a discussion.", "error");
+    return;
+  }
+  const payload = {
+    prompt: composePrompt(text, S.attachments),
+    participants: [...S.chatParticipants],
+    max_rounds: S.chatMaxRounds,
+    max_seconds: S.chatMaxSeconds,
+    stop_on_consensus: S.chatStopOnConsensus,
+  };
+  if (S.conversationId) payload.conversation_id = S.conversationId;
+  if (S.settings.reuse_chat === false) payload.new_chat = true;
+
+  S.busy = true;
+  S.chatRounds = 0;
+  S.chatRoundsLimit = S.chatMaxRounds;
+  S.chatStatuses = {};
+  S.chatConsensus = false;
+  S.chatSummary = "";
+  updateComposer();
+  setEngine("busy", "Discussion running…");
+  renderChatConsensus();
+  hideError();
+
+  try {
+    await call("chat_run", payload);
+    ui.prompt.value = "";
+    S.attachments = [];
+    renderAttachments();
+    autoGrow();
+  } catch (error) {
+    S.busy = false;
+    updateComposer();
+    setEngine("ready");
     toast(error.message, "error");
   }
 }
@@ -920,8 +1305,10 @@ function updateComposer() {
   ui.stop.disabled = false;
   ui.stop.querySelector("span").textContent = "Stop";
   ui.prompt.placeholder = S.busy
-    ? "Relay in progress — you can draft the next prompt…"
-    : "Ask the relay… (Enter to send, Shift+Enter for a new line)";
+    ? "Run in progress — you can draft the next prompt…"
+    : isChat()
+      ? "Ask the models… (Enter to send, Shift+Enter for a new line)"
+      : "Ask the relay… (Enter to send, Shift+Enter for a new line)";
   updateSettingsControls();
 }
 
@@ -936,9 +1323,17 @@ function updateSettingsControls() {
     "open-sites",
     "check-models",
     "set-background",
+    "chat-rounds",
+    "chat-consensus-toggle",
+    "set-chat-rounds",
+    "set-chat-seconds",
+    "set-chat-consensus",
   ]) {
     const el = $(id);
     if (el) el.disabled = S.busy;
+  }
+  for (const chip of ui.chatParticipants.querySelectorAll(".participant-chip")) {
+    chip.disabled = S.busy;
   }
 }
 
@@ -981,6 +1376,33 @@ function handleEvent(event, data) {
     case "run_finished":
       onRunFinished(data);
       break;
+    case "chat_started":
+      onChatStarted(data);
+      break;
+    case "chat_round_started":
+      onChatRoundStarted(data);
+      break;
+    case "chat_turn_started":
+      onChatTurnStarted(data);
+      break;
+    case "chat_turn_progress":
+      onChatTurnProgress(data);
+      break;
+    case "chat_turn_finished":
+      onChatTurnFinished(data);
+      break;
+    case "chat_turn_failed":
+      onChatTurnFailed(data);
+      break;
+    case "chat_status":
+      onChatStatus(data);
+      break;
+    case "chat_circular":
+      toast("The discussion became circular — stopping early.", "error");
+      break;
+    case "chat_finished":
+      onChatFinished(data);
+      break;
     case "focus_required":
       playSound("alert");
       showFocus(data);
@@ -999,9 +1421,11 @@ function handleEvent(event, data) {
       setEngine("error", "Engine stopped");
       S.busy = false;
       S.activeStage = null;
+      S.chatConsensus = false;
       hideFocus();
       updateComposer();
       updateMeta();
+      renderChatConsensus();
       setProgress(0, false);
       if (wasBusy) {
         playSound("error");
@@ -1020,6 +1444,10 @@ function handleEvent(event, data) {
 
 function onRunStarted(data) {
   S.busy = true;
+  S.appMode = "relay";
+  S.settings.app_mode = "relay";
+  S.chatConsensus = false;
+  if (ui.consensusPill) ui.consensusPill.hidden = true;
   S.conversationId = data.conversation_id;
   S.stages = (data.stages || []).map((stage) => ({ ...stage, status: "pending" }));
   S.activeStage = null;
@@ -1036,6 +1464,7 @@ function onRunStarted(data) {
   }
 
   refreshModeSelection();
+  renderAppMode();
   hideFocus();
   hideError();
   setProgress(0, true);
@@ -1184,6 +1613,194 @@ function onRunFinished(data) {
   }
 }
 
+/* ------------------------------------------------------------ chat events */
+
+function onChatStarted(data) {
+  S.busy = true;
+  S.appMode = "chat";
+  S.settings.app_mode = "chat";
+  S.conversationId = data.conversation_id;
+  S.chatRounds = 0;
+  S.chatRoundsLimit = data.max_rounds || S.chatMaxRounds;
+  S.chatStatuses = {};
+  S.chatConsensus = false;
+  S.chatSummary = "";
+  S.activeStage = null;
+  S.cards.clear();
+  S.conversationTitle =
+    (data.prompt || "").split("\n")[0].slice(0, 80) || "Discussion";
+  ui.title.textContent = S.conversationTitle;
+
+  if (S.renderedConversationId !== data.conversation_id) {
+    ui.transcript.innerHTML = "";
+    showTranscript();
+    S.renderedConversationId = data.conversation_id;
+  } else if (ui.transcript.querySelector(".msg")) {
+    // A follow-up message is a new discussion cycle in the same conversation.
+    addRoundDivider(null, "New cycle");
+  }
+
+  renderAppMode();
+  hideFocus();
+  hideError();
+  setProgress(0, true);
+  updateComposer();
+  updateMeta();
+  setEngine("busy", "Discussion running…");
+
+  appendMessage(
+    makeCard({
+      messageId: null,
+      sender: "user",
+      role: "prompt",
+      content: data.prompt,
+      status: "done",
+    })
+  );
+  appendMessage(
+    makeCard({
+      messageId: null,
+      sender: "orchestrator",
+      role: "plan",
+      content:
+        `Chat · ${(data.participants || [])
+          .map((p) => p.label)
+          .join(" · ")} · up to ${data.max_rounds} round(s) · ` +
+        (data.stop_on_consensus ? "stops on agreement" : "open-ended"),
+      status: "done",
+    })
+  );
+  scrollToBottom(true);
+}
+
+function onChatRoundStarted(data) {
+  S.chatRounds = data.round;
+  if (data.max_rounds) S.chatRoundsLimit = data.max_rounds;
+  addRoundDivider(data.round);
+  setProgress(
+    S.chatRoundsLimit ? (data.round - 1) / S.chatRoundsLimit : 0,
+    true
+  );
+  updateMeta();
+  scrollToBottom();
+}
+
+function onChatTurnStarted(data) {
+  const el = makeCard({
+    messageId: data.message_id,
+    sender: data.sender,
+    role: "chat",
+    title: `Round ${data.round}`,
+    content: "",
+    status: "running",
+    roundNo: data.round,
+  });
+  appendMessage(el);
+  scrollToBottom();
+}
+
+function onChatTurnProgress(data) {
+  const el = S.cards.get(data.message_id);
+  if (!el) return;
+  setCardText(el, data.text);
+  scrollToBottom();
+}
+
+function onChatTurnFinished(data) {
+  const el = S.cards.get(data.message_id);
+  if (el) {
+    setCardText(el, data.text);
+    setCardStatus(el, "done", data.seconds);
+    setCardChatStatus(el, data.status);
+  }
+  S.chatStatuses[data.sender] = data.status;
+  renderChatConsensus();
+  updateMeta();
+  scrollToBottom();
+}
+
+function onChatTurnFailed(data) {
+  const el = S.cards.get(data.message_id);
+  if (el) {
+    setCardStatus(el, "error", null, data.error);
+    setCardChatStatus(el, "failed");
+  }
+  S.chatStatuses[data.sender] = "failed";
+  renderChatConsensus();
+}
+
+function onChatStatus(data) {
+  S.chatStatuses = { ...(data.statuses || {}) };
+  for (const sender of data.failed || []) S.chatStatuses[sender] = "failed";
+  S.chatConsensus = Boolean(data.consensus);
+  renderChatConsensus();
+  updateMeta();
+}
+
+function onChatFinished(data) {
+  S.busy = false;
+  S.activeStage = null;
+  hideFocus();
+  updateComposer();
+  setEngine("ready", "Engine ready");
+
+  if (data.conversation_id) S.conversationId = data.conversation_id;
+  S.chatConsensus = Boolean(data.consensus);
+  S.chatRounds = data.rounds || S.chatRounds;
+  if (Array.isArray(data.participants)) {
+    for (const participant of data.participants) {
+      S.chatStatuses[participant.sender] =
+        participant.status || S.chatStatuses[participant.sender];
+    }
+  }
+  for (const sender of data.failed || []) S.chatStatuses[sender] = "failed";
+
+  if (data.summary) {
+    S.chatSummary = data.summary;
+    const summaryId = data.summary_message_id;
+    const already = summaryId != null && S.cards.has(summaryId);
+    if (!already) {
+      appendMessage(
+        makeCard({
+          messageId: summaryId != null ? summaryId : null,
+          sender: "orchestrator",
+          role: "summary",
+          content: data.summary,
+          status: "done",
+        })
+      );
+    }
+  }
+
+  const clean = data.status === "done";
+  if (clean) playSound("complete");
+  else if (data.status === "error") playSound("error");
+  setProgress(clean ? 1 : 0.999, false);
+  setTimeout(() => {
+    if (!S.busy) setProgress(0, false);
+  }, 1400);
+
+  if (!clean) {
+    if (data.stop_reason === "timeout") {
+      showError("The discussion reached its time limit before everyone agreed.");
+    } else if (data.status === "stopped") {
+      showError("Stopped before the discussion finished.");
+    } else {
+      showError(data.error || "The discussion did not finish.");
+    }
+  }
+
+  ui.focusButton.hidden = !(
+    data.error && /focus|foreground|chrome window/i.test(data.error)
+  );
+
+  renderChatConsensus();
+  updateMeta();
+  loadHistory();
+  if (S.conversationId) S.renderedConversationId = S.conversationId;
+  scrollToBottom();
+}
+
 function showFocus(data) {
   S.lastFocus = data;
   ui.focusTitle.textContent = `${data.label} is typing in Chrome`;
@@ -1269,6 +1886,21 @@ function wire() {
   ui.send.addEventListener("click", sendPrompt);
   ui.stop.addEventListener("click", stopRelay);
   ui.attach.addEventListener("click", pickFiles);
+  for (const button of ui.appModeSwitch.children) {
+    button.addEventListener("click", () => selectAppMode(button.dataset.app));
+  }
+  ui.chatRounds.addEventListener("change", () => {
+    const value = Math.max(1, Math.min(6, Number(ui.chatRounds.value) || 3));
+    S.chatMaxRounds = value;
+    S.chatRoundsLimit = value;
+    updateSetting("chat_max_rounds", value);
+    renderAppMode();
+  });
+  ui.chatConsensus.addEventListener("change", () => {
+    S.chatStopOnConsensus = ui.chatConsensus.checked;
+    updateSetting("chat_stop_on_consensus", ui.chatConsensus.checked);
+    renderAppMode();
+  });
   $("new-relay").addEventListener("click", () => {
     if (S.busy) {
       toast("A relay is running. Stop it before starting a new one.", "error");
@@ -1340,6 +1972,26 @@ function wire() {
         ? "Background mode on — applies the next time Chrome starts (use Restart engine if Chrome is already open)."
         : "Background mode off — Gemini turns will use a focused Chrome window again."
     );
+  });
+
+  $("set-chat-rounds").addEventListener("change", (event) => {
+    S.chatMaxRounds = Math.max(1, Math.min(6, Number(event.target.value) || 3));
+    S.chatRoundsLimit = S.chatMaxRounds;
+    updateSetting("chat_max_rounds", S.chatMaxRounds);
+    renderAppMode();
+  });
+  $("set-chat-seconds").addEventListener("change", (event) => {
+    S.chatMaxSeconds = Math.max(
+      30,
+      Math.min(7200, Number(event.target.value) || 600)
+    );
+    updateSetting("chat_max_seconds", S.chatMaxSeconds);
+    event.target.value = String(S.chatMaxSeconds);
+  });
+  $("set-chat-consensus").addEventListener("change", (event) => {
+    S.chatStopOnConsensus = event.target.checked;
+    updateSetting("chat_stop_on_consensus", event.target.checked);
+    renderAppMode();
   });
 
   $("mode-hydrogen").addEventListener("change", (event) =>

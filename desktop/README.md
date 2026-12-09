@@ -18,6 +18,31 @@ sessions you are already signed into, through a dedicated Chrome profile.
 Every stage prompt contains the original prompt verbatim. Earlier answers are
 labelled, never silently rewritten.
 
+## Chat mode
+
+Switch the composer to **Chat** to run a multi-model discussion instead of a
+fixed relay pipeline. Pick two or three models, one prompt:
+
+- **Round 1 is independent.** Every model answers the same prompt without seeing
+  a same-round answer.
+- **Rounds 2+ are cross-review.** Each model gets the whole labelled transcript,
+  so it can agree, disagree, correct itself, clarify or revise. Consensus is not
+  forced.
+- **Status is structured, not guessed.** Each turn must end with
+  `STATUS: AGREE | DISAGREE | REVISE | NEEDS_INFORMATION | COMPLETE`. The engine
+  parses that line and never infers agreement from wording similarity.
+- **Consensus stops the chat** only when every active model reports AGREE or
+  COMPLETE (toggle **Stop on agreement** off for open-ended conversation).
+- **Safeguards:** configurable maximum rounds and wall-clock limit, per-model
+  failure isolation, circular-argument detection, and manual **Stop**.
+- **Summary, not an edit.** The orchestrator writes a deterministic summary from
+  the real turns: final positions, agreed solution or open disagreements,
+  revisions, failed participants and the stop reason. It never rewrites or merges
+  model text and never fabricates consensus.
+
+Chat uses the same SQLite history, event bridge, provider adapters, Gemini mode
+mapping and background/focus rules as Relay mode. Relay mode is unchanged.
+
 ## Architecture
 
 ```
@@ -27,7 +52,8 @@ desktop/
   renderer/             HTML/CSS/JS UI, live stage cards, history, settings
 relaycore/
   bridge.py             line-delimited JSON over stdin/stdout
-  orchestrator.py       fixed pipelines, prompt preservation, events
+  orchestrator.py       fixed relay pipelines, prompt preservation, events
+  chat.py               multi-model discussion, statuses, limits, summary
   storage.py            SQLite conversations/messages/settings
   providers.py          Chrome + per-stage Gemini modes, focus warnings
 hub/                    proven Playwright automation (ChatGPT + Gemini)
@@ -133,7 +159,7 @@ Chrome but not Python or Node.
 ## Tests
 
 ```powershell
-python -m relaycore selftest   # pipelines, prompt preservation, storage, crash recovery
+python -m relaycore selftest   # pipelines, prompt preservation, storage, crash recovery, chat mode
 python -m hub selftest         # browser-free relay logic
 ```
 
@@ -154,6 +180,17 @@ It opens Chrome, types with real keystrokes and takes over the keyboard, so do
 not use the mouse or keyboard while it runs. Add `--mode standard` for a shorter
 run, or `--background` for the headless background-mode variant, which never
 takes focus and asserts exactly that while it runs.
+
+Chat Mode has its own live check: it runs a two-model discussion, then asserts
+independent round 1, cross-review round 2, parsed statuses, the deterministic
+summary and the stored conversation:
+
+```powershell
+python -X utf8 tools\live_chat_check.py --background
+```
+
+`--participants` and `--rounds` change the cast and depth. Both live checks
+refuse to run without a signed-in `hubprofile` and the Gemini mode mapping.
 
 Development Node is kept portable in `tools/node/` (git-ignored) so nothing is
 installed system-wide.

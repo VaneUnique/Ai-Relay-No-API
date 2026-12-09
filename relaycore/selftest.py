@@ -16,6 +16,85 @@ from .orchestrator import BusyError, Orchestrator, RelayError
 from .storage import Storage
 
 
+class FakeChatProvider:
+    """Scripted multi-model provider: every sender/round is deterministic."""
+
+    def __init__(
+        self,
+        script: dict | None = None,
+        fail_on: set[Sender] | None = None,
+        gate: asyncio.Event | None = None,
+        default_status: str = "AGREE",
+        delay: float = 0.0,
+    ):
+        self.script = script or {}
+        self.fail_on = fail_on or set()
+        self.gate = gate
+        self.default_status = default_status
+        self.delay = delay
+        self.calls: list[dict] = []
+        self.new_chats = 0
+        self.progress: list[str] = []
+
+    def _text(self, sender: Sender, round_no: int) -> str:
+        value = self.script.get((sender, round_no))
+        if value is None:
+            value = self.script.get(sender)
+        if callable(value):
+            value = value(round_no)
+        if value is None:
+            value = (
+                f"Round {round_no}: {sender.value} gives its own distinct "
+                "analysis of the task."
+            )
+            value += f"\n\nSTATUS: {self.default_status}"
+        return value
+
+    async def ask(self, sender, stage, prompt, on_progress):
+        round_no = int(stage.id.split("-", 1)[0].lstrip("r"))
+        self.calls.append(
+            {"sender": sender, "round": round_no, "stage": stage.id, "prompt": prompt}
+        )
+        if self.gate is not None:
+            await self.gate.wait()
+        if self.delay:
+            await asyncio.sleep(self.delay)
+        if sender in self.fail_on:
+            raise RuntimeError("participant exploded")
+        text = self._text(sender, round_no)
+        if on_progress is not None:
+            for cut in (3, len(text)):
+                self.progress.append(text[:cut])
+                result = on_progress(text[:cut])
+                if asyncio.iscoroutine(result):
+                    await result
+        await asyncio.sleep(0)
+        return text, 0.2
+
+    async def new_conversation(self):
+        self.new_chats += 1
+
+    async def discover_modes(self):
+        return []
+
+
+def _chat_rig(
+    script: dict | None = None,
+    fail_on: set[Sender] | None = None,
+    gate: asyncio.Event | None = None,
+    default_status: str = "AGREE",
+):
+    from .chat import ChatOrchestrator
+
+    store = _store()
+    provider = FakeChatProvider(
+        script=script, fail_on=fail_on, gate=gate, default_status=default_status
+    )
+    events: list[tuple[str, dict]] = []
+    chat = ChatOrchestrator(provider, store, lambda e, d: events.append((e, d)))
+    return store, provider, chat, events
+
+
 class FakeProvider:
     def __init__(self, fail_on: str | None = None, gate: asyncio.Event | None = None):
         self.fail_on = fail_on
@@ -374,6 +453,324 @@ async def _run() -> int:
     except RelayError:
         rejected = True
     check("empty prompt is rejected", rejected)
+
+    # =====================================================================
+    # Chat mode (multi-model discussion)
+    # =====================================================================
+    from .chat import (
+        ChatOrchestrator,
+        ChatStatus,
+        ChatBusyError,
+        parse_status,
+        unresolved_count,
+    )
+
+    # -- 1/2: round 1 independence, later rounds see the transcript --------
+    script = {
+        (Sender.HYDROGEN, 1): "Hydrogen proposes the alpha plan.\n\nSTATUS: COMPLETE",
+        (Sender.GPT, 1): "GPT proposes the beta plan.\n\nSTATUS: COMPLETE",
+        (Sender.NEON, 1): "Neon proposes the gamma plan.\n\nSTATUS: COMPLETE",
+        (Sender.HYDROGEN, 2): "Hydrogen accepts after review.\n\nSTATUS: AGREE",
+        (Sender.GPT, 2): "GPT accepts after review.\n\nSTATUS: AGREE",
+        (Sender.NEON, 2): "Neon accepts after review.\n\nSTATUS: AGREE",
+    }
+    store, provider, chat, events = _chat_rig(script=script)
+    result = await chat.run(
+        "Original task exactly as written.",
+        [Sender.HYDROGEN, Sender.GPT, Sender.NEON],
+        max_rounds=4,
+    )
+    round_one = [c for c in provider.calls if c["round"] == 1]
+    round_two = [c for c in provider.calls if c["round"] == 2]
+    check(
+        "chat: round 1 prompts never contain a same-round answer",
+        all(
+            "Hydrogen proposes" not in call["prompt"]
+            and "GPT proposes" not in call["prompt"]
+            and "Neon proposes" not in call["prompt"]
+            for call in round_one
+        ),
+    )
+    check(
+        "chat: every turn prompt keeps the original verbatim",
+        all("Original task exactly as written." in call["prompt"] for call in provider.calls),
+    )
+    check(
+        "chat: round 2 prompts include the other models' round 1 answers",
+        all(
+            "Hydrogen proposes" in call["prompt"]
+            and "GPT proposes" in call["prompt"]
+            and "Neon proposes" in call["prompt"]
+            for call in round_two
+        ),
+    )
+    check(
+        "chat: consensus stops the discussion at round 2",
+        result["stop_reason"] == "consensus"
+        and result["rounds"] == 2
+        and result["consensus"] is True
+        and result["status"] == "done",
+    )
+    check(
+        "chat: one turn per participant per round was persisted",
+        len(store.get_conversation(result["conversation_id"])["messages"]) >= 1 + 1 + 6 + 1,
+    )
+    stored = store.get_conversation(result["conversation_id"])
+    check(
+        "chat: rounds and statuses round-trip through storage",
+        any(
+            m["round"] == 2 and m["chat_status"] == "agree" for m in stored["messages"]
+        ),
+    )
+    check(
+        "chat: summary is stored as the conversation's final text",
+        "Discussion summary" in (stored["final_text"] or "")
+        and "No consensus" not in (stored["final_text"] or ""),
+    )
+    status_events = [d for e, d in events if e == "chat_status"]
+    check(
+        "chat: consensus is reported as an event, not inferred by the UI",
+        status_events and status_events[-1]["consensus"] is True,
+    )
+
+    # -- 3: no forced consensus; remaining disagreements are reported ------
+    disagree = {
+        (Sender.HYDROGEN, 1): "Hydrogen answer A.\n\nSTATUS: COMPLETE",
+        (Sender.GPT, 1): "GPT answer B.\n\nSTATUS: COMPLETE",
+        Sender.HYDROGEN: "Hydrogen still prefers A.\n\nSTATUS: DISAGREE",
+        Sender.GPT: "GPT still prefers B.\n\nSTATUS: DISAGREE",
+    }
+    store, provider, chat, events = _chat_rig(script=disagree)
+    result = await chat.run(
+        "Pick a plan.", [Sender.HYDROGEN, Sender.GPT], max_rounds=2
+    )
+    stored = store.get_conversation(result["conversation_id"])
+    check(
+        "chat: disagreement is preserved, never turned into consensus",
+        result["consensus"] is False
+        and result["stop_reason"] == "max_rounds"
+        and result["status"] == "done",
+    )
+    check(
+        "chat: summary lists the remaining disagreement",
+        "Remaining disagreements" in (stored["final_text"] or "")
+        and "No consensus" in (stored["final_text"] or ""),
+    )
+
+    # -- 4: max rounds is a hard, reported limit ---------------------------
+    check("chat: round limit caps the discussion", result["rounds"] == 2)
+
+    # -- 5: timeout stops the run and reports it ---------------------------
+    gate = asyncio.Event()
+    store, provider, chat, events = _chat_rig(gate=gate)
+    result = await chat.run(
+        "Slow task", [Sender.HYDROGEN, Sender.GPT], max_rounds=3, max_seconds=1
+    )
+    check(
+        "chat: the wall-clock limit stops the discussion",
+        result["status"] == "stopped"
+        and result["stop_reason"] == "timeout"
+        and "time limit" in (result["error"] or ""),
+    )
+    gate.set()
+
+    # -- 6: manual stop ----------------------------------------------------
+    gate = asyncio.Event()
+    store, provider, chat, events = _chat_rig(gate=gate)
+    task = asyncio.create_task(
+        chat.run("Task", [Sender.HYDROGEN, Sender.GPT], max_rounds=4)
+    )
+    await asyncio.sleep(0.01)
+    chat.request_stop()
+    gate.set()
+    result = await task
+    check(
+        "chat: manual stop is recorded and never presented as a clean finish",
+        result["stop_reason"] == "manual"
+        and result["status"] == "stopped"
+        and result["rounds"] == 1,
+    )
+    check(
+        "chat: a stopped discussion records an error in history",
+        "stopped" in (store.get_conversation(result["conversation_id"])["error"] or ""),
+    )
+
+    # -- 7: one failed model does not kill the discussion ------------------
+    store, provider, chat, events = _chat_rig(
+        script=script, fail_on={Sender.GPT}
+    )
+    result = await chat.run(
+        "Original task exactly as written.",
+        [Sender.HYDROGEN, Sender.GPT, Sender.NEON],
+        max_rounds=4,
+    )
+    stored = store.get_conversation(result["conversation_id"])
+    check(
+        "chat: a failed participant does not end the discussion",
+        result["consensus"] is True
+        and result["stop_reason"] == "consensus"
+        and Sender.GPT.value in result["failed"],
+    )
+    check(
+        "chat: the failure is visible in the transcript and summary",
+        any(
+            m["sender"] == Sender.GPT.value
+            and m["status"] == "error"
+            and m["chat_status"] == "failed"
+            for m in stored["messages"]
+        )
+        and "Failed participants" in (stored["final_text"] or ""),
+    )
+
+    # -- 8: repeated arguments stop a circular discussion ------------------
+    store, provider, chat, events = _chat_rig(default_status="DISAGREE")
+    result = await chat.run(
+        "Circular task",
+        [Sender.HYDROGEN, Sender.GPT],
+        max_rounds=6,
+        stop_on_consensus=False,
+    )
+    check(
+        "chat: circular arguments stop early instead of spinning",
+        result["stop_reason"] == "circular" and result["rounds"] == 3,
+    )
+
+    # -- 9: open-ended discussion runs the full round budget ---------------
+    def varying(round_no):
+        filler = {
+            1: "alpha beta gamma delta epsilon",
+            2: "zeta eta theta iota kappa",
+            3: "lambda mu nu xi omicron",
+        }.get(round_no, "unusual words")
+        return f"Round {round_no}: {filler}.\n\nSTATUS: AGREE"
+
+    store, provider, chat, events = _chat_rig(
+        script={Sender.HYDROGEN: varying, Sender.GPT: varying}
+    )
+    result = await chat.run(
+        "Talk it through",
+        [Sender.HYDROGEN, Sender.GPT],
+        max_rounds=3,
+        stop_on_consensus=False,
+    )
+    check(
+        "chat: open-ended mode keeps going even when everyone agrees",
+        result["rounds"] == 3
+        and result["stop_reason"] == "max_rounds"
+        and result["status"] == "done",
+    )
+
+    # -- 10: a single participant still finishes cleanly -------------------
+    store, provider, chat, events = _chat_rig()
+    result = await chat.run("Solo task", [Sender.GPT], max_rounds=3)
+    check(
+        "chat: one model runs one independent round and stops",
+        result["rounds"] == 1
+        and result["stop_reason"] == "single"
+        and result["status"] == "done",
+    )
+
+    # -- 11: follow-up message starts a new cycle in the same conversation -
+    store, provider, chat, events = _chat_rig(script=script)
+    first = await chat.run(
+        "First cycle", [Sender.HYDROGEN, Sender.GPT], max_rounds=1
+    )
+    second = await chat.run(
+        "Second cycle",
+        [Sender.HYDROGEN, Sender.GPT],
+        conversation_id=first["conversation_id"],
+        max_rounds=1,
+    )
+    stored = store.get_conversation(first["conversation_id"])
+    prompts = [
+        m["content"]
+        for m in stored["messages"]
+        if m["role"] == "prompt"
+    ]
+    check(
+        "chat: a new message is a new cycle in the same conversation",
+        second["conversation_id"] == first["conversation_id"]
+        and len(store.list_conversations()) == 1
+        and prompts == ["First cycle", "Second cycle"],
+    )
+    check(
+        "chat: the conversation mode is recorded as chat",
+        stored["mode"] == "chat",
+    )
+
+    # -- 12: status parsing is strict and honest ---------------------------
+    check(
+        "chat: status accepts markdown and case variations",
+        parse_status("**STATUS:** AGREE") is ChatStatus.AGREE
+        and parse_status("status: disagree — because") is ChatStatus.DISAGREE
+        and parse_status("Status: Needs more information") is ChatStatus.NEEDS_INFORMATION
+        and parse_status("STATUS: REVISE") is ChatStatus.REVISE,
+    )
+    check(
+        "chat: the last status line wins",
+        parse_status("STATUS: COMPLETE\nSTATUS: DISAGREE") is ChatStatus.DISAGREE,
+    )
+    check(
+        "chat: a missing status line is not agreement",
+        parse_status("I think this is fine.") is None,
+    )
+    check(
+        "chat: unresolved statuses are counted for the UI",
+        unresolved_count(
+            {"a": "disagree", "b": "revise", "c": "agree", "d": "needs_information"}
+        )
+        == 3,
+    )
+
+    # -- chat concurrency + bridge validation ------------------------------
+    gate = asyncio.Event()
+    store, provider, chat, events = _chat_rig(gate=gate)
+    running = asyncio.create_task(
+        chat.run("Busy", [Sender.HYDROGEN, Sender.GPT], max_rounds=2)
+    )
+    await asyncio.sleep(0.01)
+    try:
+        await chat.run("Second", [Sender.HYDROGEN], max_rounds=1)
+        busy = False
+    except ChatBusyError:
+        busy = True
+    gate.set()
+    await running
+    check("chat: a second discussion is rejected while one runs", busy)
+
+    from .bridge import Backend, RelayError as BridgeRelayError
+
+    backend = Backend(store, FakeChatProvider())
+    state = backend.state()
+    check(
+        "chat: bridge state exposes mode, participants and settings",
+        state["app_mode"] in ("relay", "chat")
+        and len(state["chat_participants"]) == 3
+        and state["settings"]["chat_max_rounds"] == 3,
+    )
+    try:
+        await backend.handle(
+            {"cmd": "chat_run", "prompt": "x", "participants": ["nope"]}
+        )
+        rejected = False
+    except (BridgeRelayError, Exception):
+        rejected = True
+    check("chat: bridge rejects unknown participant ids", rejected)
+    try:
+        await backend.handle({"cmd": "chat_run", "prompt": "   "})
+        rejected = False
+    except Exception:
+        rejected = True
+    check("chat: bridge rejects an empty chat prompt", rejected)
+
+    listed = store.list_conversations()
+    fetched = await backend.handle(
+        {"id": 99, "cmd": "conversation", "conversation_id": listed[0]["id"]}
+    )
+    check(
+        "chat: a conversation can be opened without breaking request ids",
+        fetched["id"] == listed[0]["id"] and bool(fetched["messages"]),
+    )
 
     return failures
 
